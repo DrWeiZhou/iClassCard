@@ -5,9 +5,10 @@ import {
   courseStudents, courses, classrooms, learningCards,
   cardQuestions, studentAnswers, lessonPlanSections,
 } from "@/lib/db/schema";
-import { eq, and, asc, inArray, count } from "drizzle-orm";
+import { eq, and, asc, inArray } from "drizzle-orm";
 import { getAuthUser } from "@/lib/auth";
 import { getRatingSettingsByTeacherId } from "@/lib/actions/templates";
+import { queryStudentCards } from "@/lib/queries/student-dashboard";
 
 export async function getStudentCourses() {
   const user = await getAuthUser();
@@ -29,88 +30,7 @@ export async function getStudentCards(limit = 20, offset = 0) {
   const user = await getAuthUser();
   if (!user || user.role !== "student") return { cards: [], total: 0 };
 
-  // Get all published cards from courses the student is enrolled in (paginated)
-  const result = await db
-    .select({
-      cardId: learningCards.id,
-      cardName: learningCards.name,
-      courseName: courses.name,
-      courseId: courses.id,
-      classroomDate: classrooms.date,
-    })
-    .from(courseStudents)
-    .innerJoin(courses, eq(courseStudents.courseId, courses.id))
-    .innerJoin(classrooms, eq(classrooms.courseId, courses.id))
-    .innerJoin(learningCards, eq(learningCards.classroomId, classrooms.id))
-    .where(
-      and(
-        eq(courseStudents.studentId, user.id),
-        eq(learningCards.status, "published")
-      )
-    )
-    .limit(limit)
-    .offset(offset);
-
-  // Get total count for pagination
-  const [{ total }] = await db
-    .select({ total: count() })
-    .from(courseStudents)
-    .innerJoin(courses, eq(courseStudents.courseId, courses.id))
-    .innerJoin(classrooms, eq(classrooms.courseId, courses.id))
-    .innerJoin(learningCards, eq(learningCards.classroomId, classrooms.id))
-    .where(
-      and(
-        eq(courseStudents.studentId, user.id),
-        eq(learningCards.status, "published")
-      )
-    );
-
-  // For each card, get question count and answer count
-  if (result.length === 0) return { cards: [], total };
-
-  const cardIds = result.map((r) => r.cardId);
-
-  // Get question counts per card
-  const questionCounts = await db
-    .select({
-      cardId: cardQuestions.cardId,
-      questionCount: count(cardQuestions.id),
-    })
-    .from(cardQuestions)
-    .where(inArray(cardQuestions.cardId, cardIds))
-    .groupBy(cardQuestions.cardId);
-
-  // Get answer counts per card for this student
-  const answerCounts = await db
-    .select({
-      cardId: cardQuestions.cardId,
-      answerCount: count(studentAnswers.id),
-    })
-    .from(studentAnswers)
-    .innerJoin(cardQuestions, eq(studentAnswers.questionId, cardQuestions.id))
-    .where(
-      and(
-        eq(studentAnswers.studentId, user.id),
-        inArray(cardQuestions.cardId, cardIds)
-      )
-    )
-    .groupBy(cardQuestions.cardId);
-
-  const qCountMap = new Map(questionCounts.map((q) => [q.cardId, q.questionCount]));
-  const aCountMap = new Map(answerCounts.map((a) => [a.cardId, a.answerCount]));
-
-  const cards = result.map((r) => {
-    const totalQuestions = qCountMap.get(r.cardId) ?? 0;
-    const totalAnswers = aCountMap.get(r.cardId) ?? 0;
-    return {
-      ...r,
-      totalQuestions,
-      totalAnswers,
-      answered: totalQuestions > 0 && totalAnswers >= totalQuestions,
-    };
-  });
-
-  return { cards, total };
+  return queryStudentCards(user.id, limit, offset);
 }
 
 export async function getCardForStudent(cardId: string) {

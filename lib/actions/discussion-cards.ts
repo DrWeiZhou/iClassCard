@@ -9,10 +9,11 @@ import {
   students,
   courseStudents,
 } from "@/lib/db/schema";
-import { eq, and, asc, count } from "drizzle-orm";
+import { eq, and, asc } from "drizzle-orm";
 import { getAuthUser } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { getRatingSettingsByTeacherId } from "@/lib/actions/templates";
+import { queryStudentDiscussionCards } from "@/lib/queries/student-dashboard";
 
 async function verifyClassroomAccess(classroomId: string) {
   const user = await getAuthUser();
@@ -359,69 +360,5 @@ export async function getStudentDiscussionCards(limit = 20, offset = 0) {
   const user = await getAuthUser();
   if (!user || user.role !== "student") return { cards: [], total: 0 };
 
-  const result = await db
-    .select({
-      cardId: discussionCards.id,
-      topic: discussionCards.topic,
-      courseName: courses.name,
-      courseId: courses.id,
-      classroomDate: classrooms.date,
-    })
-    .from(courseStudents)
-    .innerJoin(courses, eq(courseStudents.courseId, courses.id))
-    .innerJoin(classrooms, eq(classrooms.courseId, courses.id))
-    .innerJoin(
-      discussionCards,
-      eq(discussionCards.classroomId, classrooms.id)
-    )
-    .where(
-      and(
-        eq(courseStudents.studentId, user.id),
-        eq(discussionCards.status, "published")
-      )
-    )
-    .limit(limit)
-    .offset(offset);
-
-  // Get total count for pagination
-  const [{ total }] = await db
-    .select({ total: count() })
-    .from(courseStudents)
-    .innerJoin(courses, eq(courseStudents.courseId, courses.id))
-    .innerJoin(classrooms, eq(classrooms.courseId, courses.id))
-    .innerJoin(
-      discussionCards,
-      eq(discussionCards.classroomId, classrooms.id)
-    )
-    .where(
-      and(
-        eq(courseStudents.studentId, user.id),
-        eq(discussionCards.status, "published")
-      )
-    );
-
-  if (result.length === 0) return { cards: [], total };
-
-  // Check session status for each card
-  const sessions = await db
-    .select({
-      cardId: discussionSessions.cardId,
-      status: discussionSessions.status,
-      totalScore: discussionSessions.totalScore,
-    })
-    .from(discussionSessions)
-    .where(eq(discussionSessions.studentId, user.id));
-
-  const sessionMap = new Map(sessions.map((s) => [s.cardId, s]));
-
-  const cards = result.map((r) => {
-    const session = sessionMap.get(r.cardId);
-    return {
-      ...r,
-      sessionStatus: session?.status ?? null,
-      totalScore: session?.totalScore ?? null,
-    };
-  });
-
-  return { cards, total };
+  return queryStudentDiscussionCards(user.id, limit, offset);
 }
